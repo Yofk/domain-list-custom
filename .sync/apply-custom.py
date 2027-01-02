@@ -23,6 +23,14 @@ text = path.read_text(encoding="utf-8")
 
 MARK = "自定义源（VPS）"
 if MARK in text:
+    required = (
+        "https://mihomo.022002.xyz/custom-sources/direct.txt",
+        "https://mihomo.022002.xyz/custom-sources/download.txt",
+        "python3 .sync/custom-sources.py fetch .custom-sources.json",
+        "python3 .sync/custom-sources.py merge .custom-sources.json ./domains",
+    )
+    if not all(item in text for item in required) or "mihomo.deng2z.xyz" in text:
+        sys.exit("ERROR: stale custom sources; re-apply this script to a clean upstream build.yml")
     print("custom sources already present; nothing to do")
     sys.exit(0)
 
@@ -41,8 +49,8 @@ ENV_BLOCK = [
     ENV_ANCHOR,  # 必须原样保留上游的 cn 定义（下面的 cn 步骤依赖它）
     "          # ===== 自定义源（VPS）=====\n",
     '          echo "media_extra_domainset1=https://ruleset.skk.moe/Clash/domainset/download.txt" >> "${GITHUB_ENV}"\n',
-    '          echo "media_extra_domainset2=https://mihomo.deng2z.xyz/config/download.txt" >> "${GITHUB_ENV}"\n',
-    '          echo "cn_extra=https://mihomo.deng2z.xyz/config/direct.txt" >> "${GITHUB_ENV}"\n',
+    '          echo "media_extra_domainset2=https://mihomo.022002.xyz/custom-sources/download.txt" >> "${GITHUB_ENV}"\n',
+    '          echo "cn_extra=https://mihomo.022002.xyz/custom-sources/direct.txt" >> "${GITHUB_ENV}"\n',
     # 上游 1dd54b5 删掉了 cn2 定义，但 cn-lite 步骤仍在引用它（curl "" 静默失败，
     # 导致 cn-lite 少了 blackmatrix7 China.list 的内容）。这里补回。
     '          echo "cn2=%s/China/China.list" >> "${GITHUB_ENV}"\n' % BM,
@@ -59,7 +67,6 @@ MEDIA_ANCHOR = "          sort --ignore-case ./tmp/temp-media.txt > ./domains/me
 MEDIA_BLOCK = [
     "          # ========== 自定义 media 源（VPS + GlobalMedia）==========\n",
     '          curl -fsSL "${media_extra_domainset1}" | grep -v \'^#\' | grep -v \'^$\' | grep -v \'^DOMAIN\' | grep -v \'ruleset.skk.moe\' | grep -v \'_\' | ' + NORM_SUFFIX + " >> ./tmp/temp-media.txt\n",
-    '          curl -fsSL "${media_extra_domainset2}" | grep -v \'^#\' | grep -v \'^$\' | grep -v \'^DOMAIN\' | grep -v \'_\' | ' + NORM_SUFFIX + " >> ./tmp/temp-media.txt\n",
     '          curl -fsSL "${bm_globalmedia}" | ' + ONLY_DOMAIN_RULES + " >> ./tmp/temp-media.txt\n",
     "          sort --ignore-case -u ./tmp/temp-media.txt > ./domains/media.list\n",
 ]
@@ -127,15 +134,31 @@ GAMES_OTHER_BLOCK = [
     "          sort --ignore-case -u ./tmp/temp-games-other.txt > ./tmp/games-other.txt\n",
 ]
 
-CN_ANCHOR = "          sort --ignore-case -u ./tmp/temp-cn-unsort-suffix.txt > ./tmp/temp-cn-sort-suffix.txt\n"
-CN_BLOCK = [
-    "          # ========== 自定义 cn 源（VPS）==========\n",
-    '          curl -fsSL "${cn_extra}" | grep -v \'^#\' | grep -v \'^$\' | grep -v \'^DOMAIN\' | grep -v \'_\' | sed \'s/^+\\.//\' | sort --ignore-case >> ./tmp/temp-cn-sort-suffix.txt\n',
+FETCH_ANCHOR = "      - name: Setup Go\n"
+FETCH_BLOCK = [
+    "      - name: Fetch required custom sources\n",
+    "        run: |\n",
+    "          python3 -m unittest discover -s .sync -p 'test_*.py'\n",
+    "          python3 .sync/custom-sources.py fetch .custom-sources.json\n",
+    "        shell: bash\n",
+    "\n",
+    FETCH_ANCHOR,
+]
+
+MERGE_ANCHOR = "      - name: Release and upload `domains` assets\n"
+MERGE_BLOCK = [
+    "      - name: Merge and verify required custom rules after upstream filtering\n",
+    "        run: python3 .sync/custom-sources.py merge .custom-sources.json ./domains\n",
+    "        shell: bash\n",
+    "\n",
+    MERGE_ANCHOR,
 ]
 
 # (label, anchor line, replacement block) — 每处都必须是唯一锚点
 PATCHES = [
     ("env", ENV_ANCHOR, ENV_BLOCK),
+    ("fetch-required", FETCH_ANCHOR, FETCH_BLOCK),
+    ("merge-required", MERGE_ANCHOR, MERGE_BLOCK),
     ("media", MEDIA_ANCHOR, MEDIA_BLOCK),
     ("ai", AI_ANCHOR, AI_BLOCK),
     ("private-suffix", PRIVATE_SUFFIX_ANCHOR, PRIVATE_SUFFIX_BLOCK),
@@ -154,8 +177,6 @@ problems = []
 for label, anchor, _ in PATCHES:
     if lines.count(anchor) != 1:
         problems.append((label, anchor.strip()))
-if lines.count(CN_ANCHOR) != 1:
-    problems.append(("cn", CN_ANCHOR.strip()))
 if problems:
     sys.stderr.write("ERROR: expected exactly one anchor line for each of:\n")
     for label, anchor in problems:
@@ -167,9 +188,6 @@ if problems:
 for label, anchor, block in reversed(PATCHES):
     idx = lines.index(anchor)
     lines[idx:idx + 1] = block
-
-idx = lines.index(CN_ANCHOR)
-lines[idx + 1:idx + 1] = CN_BLOCK
 
 path.write_text("".join(lines), encoding="utf-8")
 print("custom sources re-applied to %s" % path)
