@@ -41,6 +41,7 @@ class CustomSourcesTests(unittest.TestCase):
             root = pathlib.Path(td)
             (root / "cn.list").write_text("DOMAIN-SUFFIX,cn\n")
             (root / "media.list").write_text("DOMAIN-SUFFIX,media.example\n")
+            (root / "proxy.list").write_text("DOMAIN-SUFFIX,microsoftpersonalcontent.com\nDOMAIN,cdn.microsoftpersonalcontent.com\nDOMAIN-SUFFIX,other.example\n")
             # This direct suffix is in upstream proxy; final CN must still include it.
             sources = {
                 "cn": ["DOMAIN-SUFFIX,microsoftpersonalcontent.com"],
@@ -49,6 +50,7 @@ class CustomSourcesTests(unittest.TestCase):
             custom.merge(sources, root)
             for name, rules in sources.items():
                 self.assertLessEqual(set(rules), set((root / f"{name}.list").read_text().splitlines()))
+            self.assertEqual((root / "proxy.list").read_text(), "DOMAIN-SUFFIX,other.example\n")
             once = [(root / f"{name}.list").read_bytes() for name in sources]
             custom.merge(sources, root)
             self.assertEqual(once, [(root / f"{name}.list").read_bytes() for name in sources])

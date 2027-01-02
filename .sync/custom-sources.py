@@ -58,6 +58,26 @@ def download(url):
 
 
 def merge(sources, directory):
+    # Consumers can put proxy before cn. Exclude only rules wholly covered by
+    # explicit direct entries; never remove unrelated or broader proxy suffixes.
+    direct = [rule.split(",", 1) for rule in sources.get("cn", [])]
+    proxy_path = directory / "proxy.list"
+    proxy_rules = proxy_path.read_text(encoding="utf-8").splitlines()
+    kept = []
+    for rule in proxy_rules:
+        kind, _, domain = rule.partition(",")
+        covered = any(
+            kind in {"DOMAIN", "DOMAIN-SUFFIX"} and
+            ((direct_kind == "DOMAIN-SUFFIX" and (domain == value or domain.endswith("." + value))) or
+             (direct_kind == "DOMAIN" and kind == "DOMAIN" and domain == value))
+            for direct_kind, value in direct
+        )
+        if not covered:
+            kept.append(rule)
+    if not kept:
+        raise ValueError("generated proxy.list is empty after direct exclusions")
+    proxy_path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    print(f"proxy: excluded {len(proxy_rules) - len(kept)} rules covered by explicit direct rules")
     for name, additions in sources.items():
         if name not in {"cn", "media"} or not additions:
             raise ValueError("invalid custom source snapshot")
